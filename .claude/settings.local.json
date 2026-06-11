@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(curl -s -X POST http://localhost:8000/api/v1/explorer/query -H 'Content-Type: application/json' -d '{\"sql\": \"SELECT TOP 10 g.DesProd, s.CodBode, s.StockActual, s.StockComprometido FROM softland.IW_STOCK s INNER JOIN softland.IW_TPROD g ON s.CodProd=g.CodProd WHERE s.StockActual > 0\"}')",
+      "Bash(python -c ' *)"
+    ]
+  }
+}

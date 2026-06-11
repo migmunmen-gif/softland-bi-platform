@@ -1,0 +1,303 @@
+// ─── Sparkline (mini inline SVG for cards) ────────────────────────────────────
+function Sparkline({ data, color = '#3b82f6', height = 32 }: { data: number[]; color?: string; height?: number }) {
+  if (!data || data.length < 2) return <div style={{ height }} />
+  const w = 90, h = height
+  const min = Math.min(...data), max = Math.max(...data)
+  const rng = max - min || 1
+  const pts = data.map((v, i) => `${(i / (data.length - 1)) * w},${h - ((v - min) / rng) * (h - 4) - 2}`).join(' ')
+  return (
+    <svg width={w} height={h} className="overflow-visible">
+      <polyline points={pts} fill="none" stroke={color} strokeWidth={1.5} strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+// ─── Executive KPI card (global, with sparkline + variación) ──────────────────
+function ExecCard({ label, value, varTxt, varGood, spark, sparkColor, icon }: {
+  label: string; value: string; varTxt?: string | null; varGood?: boolean
+  spark?: number[]; sparkColor?: string; icon?: any
+}) {
+  const Icon = icon
+  return (
+    <div className="bg-bg-card border border-bg-border rounded-xl p-4 flex flex-col justify-between">
+      <div className="flex items-start justify-between">
+        <p className="text-text-muted text-[10px] uppercase tracking-widest">{label}</p>
+        {Icon && <Icon className="w-4 h-4 text-text-disabled" />}
+      </div>
+      <p className="text-text-primary text-2xl font-bold mt-1">{value}</p>
+      <div className="flex items-end justify-between mt-1 gap-2">
+        {varTxt != null ? (
+          <span className={`text-[11px] font-semibold ${varGood ? 'text-emerald-400' : 'text-red-400'}`}>
+            {varGood ? '▲' : '▼'} {varTxt}
+            <span className="text-text-disabled font-normal ml-1">vs período ant.</span>
+          </span>
+        ) : <span />}
+        {spark && spark.length > 1 && <Sparkline data={spark} color={sparkColor} />}
+      </div>
+    </div>
+  )
+}
+
+// ─── Ventas Tab — Dashboard Ejecutivo (cross-filter por cliente) ──────────────
+function VentasTab() {
+  const [anio, setAnio]   = useState<number | ''>('')
+  const [mes,  setMes]    = useState<number | ''>('')
+  const [cliente, setCliente] = useState<{ norm: string; nombre: string } | null>(null)
+  const [data, setData]   = useState<any>(null)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+
+  const granularidad = mes ? 'diario' : 'mensual'
+
+  useEffect(() => {
+    let alive = true
+    setLoading(true); setError('')
+    analyticsApi.ventasDashboard({
+      anio: anio || undefined, mes: mes || undefined,
+      cliente: cliente?.norm || undefined, granularidad,
+    })
+      .then(d => { if (alive) { setData(d); setLoading(false) } })
+      .catch(e => { if (alive) { setError(e?.response?.data?.detail || 'Error al cargar el dashboard.'); setLoading(false) } })
+    return () => { alive = false }
+  }, [anio, mes, cliente])
+
+  if (loading && !data) return (
+    <div className="flex items-center justify-center h-64 gap-3">
+      <Loader2 className="w-5 h-5 text-accent-green animate-spin" />
+      <span className="text-text-secondary text-sm">Construyendo dashboard desde Softland ERP...</span>
+    </div>
+  )
+  if (error) return (
+    <div className="flex flex-col items-center justify-center h-48 gap-3">
+      <AlertTriangle className="w-6 h-6 text-amber-400" />
+      <p className="text-text-secondary text-sm text-center max-w-md">{error}</p>
+    </div>
+  )
+  if (!data || data.error) return (
+    <div className="flex items-center justify-center h-48 text-text-muted text-sm">{data?.error || 'Sin datos'}</div>
+  )
+
+  const periodos: any[] = data.periodos_disponibles ?? []
+  const anios = Array.from(new Set(periodos.map(p => p.anio))).sort((a: number, b: number) => b - a)
+  const mesesDeAnio = anio
+    ? Array.from(new Set(periodos.filter(p => p.anio === anio).map(p => p.mes))).sort((a: number, b: number) => a - b)
+    : Array.from({ length: 12 }, (_, i) => i + 1)
+
+  const c = data.cards ?? {}
+  const ev = data.evolucion ?? []
+  const tc = data.top_clientes ?? []
+  const tend = data.tendencia_mensual ?? []
+  const tp = data.top_productos ?? []
+  const reg = data.ventas_region ?? []
+  const tkp = data.ticket_por_producto ?? []
+
+  const selectCliente = (row: any) => {
+    if (cliente?.norm === row.cliente) setCliente(null)
+    else setCliente({ norm: row.cliente, nombre: row.nombre })
+  }
+
+  return (
+    <div className="space-y-4">
+
+      {/* ── Header: segmentador + cliente activo ──────────────────────────── */}
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-1.5 text-text-muted text-xs"><Filter className="w-3.5 h-3.5" /><span>Período:</span></div>
+          <select value={anio} onChange={e => { setAnio(e.target.value ? Number(e.target.value) : ''); setMes('') }}
+            className="bg-bg-card border border-bg-border rounded-lg px-3 py-1.5 text-xs text-text-primary outline-none focus:border-accent-green/50">
+            <option value="">Todos los años</option>
+            {anios.map(a => <option key={a} value={a}>{a}</option>)}
+          </select>
+          <select value={mes} onChange={e => setMes(e.target.value ? Number(e.target.value) : '')} disabled={!anio}
+            className="bg-bg-card border border-bg-border rounded-lg px-3 py-1.5 text-xs text-text-primary outline-none focus:border-accent-green/50 disabled:opacity-40">
+            <option value="">Todos los meses</option>
+            {mesesDeAnio.map(m => <option key={m} value={m}>{MES_NOMBRE[m]}</option>)}
+          </select>
+          {(anio || mes) && (
+            <button onClick={() => { setAnio(''); setMes('') }} className="flex items-center gap-1 text-xs text-text-muted hover:text-text-secondary px-2 py-1.5"><X className="w-3 h-3" /> Limpiar</button>
+          )}
+          <span className="text-text-secondary text-xs font-semibold ml-1">{data.periodo_label}</span>
+        </div>
+        <div className="flex items-center gap-2">
+          {cliente && (
+            <button onClick={() => setCliente(null)}
+              className="flex items-center gap-1.5 text-xs font-semibold text-accent-green bg-accent-green/10 border border-accent-green/30 rounded-lg px-3 py-1.5">
+              <Store className="w-3.5 h-3.5" /> {cliente.nombre} <X className="w-3 h-3" />
+            </button>
+          )}
+          {loading && <Loader2 className="w-4 h-4 text-accent-green animate-spin" />}
+        </div>
+      </div>
+
+      {/* ── 4 tarjetas GLOBALES ───────────────────────────────────────────── */}
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
+        <ExecCard label="Ventas Netas" value={fmtM(c.ventas?.valor ?? 0)} icon={DollarSign}
+          varTxt={c.ventas?.var_pct != null ? `${Math.abs(c.ventas.var_pct)}%` : null} varGood={(c.ventas?.var_pct ?? 0) >= 0}
+          spark={c.ventas?.sparkline} sparkColor="#3b82f6" />
+        <ExecCard label="Margen Neto" value={`${c.margen_pct?.valor ?? 0}%`} icon={Percent}
+          varTxt={c.margen_pct?.var_pp != null ? `${Math.abs(c.margen_pct.var_pp)} pp` : null} varGood={(c.margen_pct?.var_pp ?? 0) >= 0}
+          spark={c.margen_pct?.sparkline} sparkColor="#a855f7" />
+        <ExecCard label="EBITDA" value={c.ebitda?.disponible ? fmtM(c.ebitda?.valor ?? 0) : '—'} icon={TrendingUp}
+          varTxt={c.ebitda?.var_pct != null ? `${Math.abs(c.ebitda.var_pct)}%` : null} varGood={(c.ebitda?.var_pct ?? 0) >= 0}
+          spark={c.ebitda?.sparkline} sparkColor="#10b981" />
+        <ExecCard label="Ticket Promedio" value={fmtM(c.ticket?.valor ?? 0)} icon={ShoppingCart}
+          varTxt={c.ticket?.var_pct != null ? `${Math.abs(c.ticket.var_pct)}%` : null} varGood={(c.ticket?.var_pct ?? 0) >= 0}
+          spark={c.ticket?.sparkline} sparkColor="#06b6d4" />
+      </div>
+
+      {/* ── Fila 2: Evolución | Top Clientes | Tendencia ──────────────────── */}
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
+
+        <div className="bg-bg-card border border-bg-border rounded-xl p-4">
+          <div className="flex items-center justify-between mb-2">
+            <h3 className="text-text-primary text-sm font-semibold">Evolución de Ventas{cliente ? ` · ${cliente.nombre}` : ''}</h3>
+            <span className="text-[10px] text-text-disabled px-2 py-0.5 rounded bg-bg-elevated">{granularidad === 'diario' ? 'Diario' : 'Mensual'}</span>
+          </div>
+          {ev.length > 0
+            ? <ComboChart x={ev.map((e: any) => e.x)} bars={ev.map((e: any) => e.ventas)} line={ev.map((e: any) => e.margen_pct)} height={250} />
+            : <div className="h-56 flex items-center justify-center text-text-muted text-xs">Sin datos en el período</div>}
+        </div>
+
+        <div className="bg-bg-card border border-bg-border rounded-xl overflow-hidden flex flex-col">
+          <div className="px-4 py-3 border-b border-bg-border flex items-center gap-2">
+            <Users className="w-4 h-4 text-accent-blue" />
+            <h3 className="text-text-primary text-sm font-semibold">Top Clientes</h3>
+            <span className="ml-auto text-[10px] text-text-disabled">clic para filtrar</span>
+          </div>
+          <div className="overflow-y-auto" style={{ maxHeight: 250 }}>
+            <table className="w-full text-xs">
+              <thead className="bg-bg-elevated sticky top-0">
+                <tr>
+                  <th className="text-left  text-text-muted font-medium px-3 py-2">Cliente</th>
+                  <th className="text-right text-text-muted font-medium px-3 py-2">Ventas</th>
+                  <th className="text-right text-text-muted font-medium px-3 py-2">%</th>
+                  <th className="text-right text-text-muted font-medium px-3 py-2">Var</th>
+                </tr>
+              </thead>
+              <tbody>
+                {tc.map((r: any, i: number) => {
+                  const sel = cliente?.norm === r.cliente
+                  return (
+                    <tr key={i} onClick={() => selectCliente(r)}
+                      className={`border-b border-bg-border/30 cursor-pointer transition-colors ${sel ? 'bg-accent-green/10' : 'hover:bg-bg-elevated/50'}`}>
+                      <td className="px-3 py-2">
+                        <div className="text-text-primary truncate max-w-32">{r.nombre}</div>
+                        {r.n_sucursales > 1 && <div className="text-text-disabled text-[9px]">{r.n_sucursales} sucursales</div>}
+                      </td>
+                      <td className="px-3 py-2 text-right text-accent-green font-mono">{fmtM(r.ventas)}</td>
+                      <td className="px-3 py-2 text-right text-text-secondary">{r.participacion_pct}%</td>
+                      <td className={`px-3 py-2 text-right font-semibold ${r.var_pct == null ? 'text-text-disabled' : r.var_pct >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                        {r.var_pct == null ? '—' : `${r.var_pct >= 0 ? '↑' : '↓'}${Math.abs(r.var_pct)}%`}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div className="bg-bg-card border border-bg-border rounded-xl p-4">
+          <h3 className="text-text-primary text-sm font-semibold mb-2">Tendencia Mensual (12m){cliente ? ` · ${cliente.nombre}` : ''}</h3>
+          {tend.length > 1
+            ? <LineChart series={[{ name: 'Ventas', x: tend.map((t: any) => t.periodo), y: tend.map((t: any) => t.ventas), color: '#3b82f6' }]} area height={250} />
+            : <div className="h-56 flex items-center justify-center text-text-muted text-xs">Sin tendencia</div>}
+        </div>
+      </div>
+
+      {/* ── Fila 3: Top Productos | Mapa | Ticket por Producto ────────────── */}
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
+
+        <div className="bg-bg-card border border-bg-border rounded-xl overflow-hidden">
+          <div className="px-4 py-3 border-b border-bg-border flex items-center gap-2">
+            <Package className="w-4 h-4 text-accent-blue" />
+            <h3 className="text-text-primary text-sm font-semibold">Top Productos{cliente ? ` · ${cliente.nombre}` : ''}</h3>
+          </div>
+          <div className="overflow-y-auto" style={{ maxHeight: 340 }}>
+            <table className="w-full text-xs">
+              <thead className="bg-bg-elevated sticky top-0">
+                <tr>
+                  <th className="text-left  text-text-muted font-medium px-3 py-2">Producto</th>
+                  <th className="text-right text-text-muted font-medium px-3 py-2">Ventas</th>
+                  <th className="text-right text-text-muted font-medium px-3 py-2">Cant.</th>
+                  <th className="text-left  text-text-muted font-medium px-3 py-2 w-24">Margen</th>
+                </tr>
+              </thead>
+              <tbody>
+                {tp.map((p: any, i: number) => (
+                  <tr key={i} className="border-b border-bg-border/30 hover:bg-bg-elevated/50">
+                    <td className="px-3 py-2 text-text-primary truncate max-w-36">{p.producto}</td>
+                    <td className="px-3 py-2 text-right text-accent-green font-mono">{fmtM(p.ventas)}</td>
+                    <td className="px-3 py-2 text-right text-text-secondary font-mono">{p.cantidad?.toLocaleString('es-CL')}</td>
+                    <td className="px-3 py-2">
+                      <div className="flex items-center gap-1.5">
+                        <div className="flex-1 bg-bg-elevated rounded-full h-1.5 overflow-hidden">
+                          <div className="h-1.5 rounded-full" style={{ width: `${Math.min(Math.max(p.margen_pct, 0), 100)}%`, backgroundColor: p.margen_pct >= 40 ? '#10b981' : p.margen_pct >= 20 ? '#06b6d4' : p.margen_pct >= 10 ? '#f59e0b' : '#ef4444' }} />
+                        </div>
+                        <span className={`font-mono text-[10px] ${margenColorClass(p.margen_pct)}`}>{p.margen_pct?.toFixed(1)}%</span>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div className="bg-bg-card border border-bg-border rounded-xl overflow-hidden">
+          <div className="px-4 py-3 border-b border-bg-border flex items-center gap-2">
+            <TrendingUp className="w-4 h-4 text-accent-purple" />
+            <h3 className="text-text-primary text-sm font-semibold">Ventas por Sucursal{cliente ? ` · ${cliente.nombre}` : ''}</h3>
+          </div>
+          {reg.length > 0 ? (
+            <>
+              <GeoChart points={reg.map((r: any) => ({ lat: r.lat, lon: r.lon, value: r.ventas, label: r.nombre, sub: `${r.n_sucursales} suc.` }))} height={300} />
+              <div className="px-3 pb-3 max-h-24 overflow-y-auto">
+                {reg.slice(0, 4).map((r: any, i: number) => (
+                  <div key={i} className="flex items-center justify-between text-[10px] py-0.5">
+                    <span className="text-text-secondary">{r.nombre}</span>
+                    <span className="text-text-muted font-mono">{fmtM(r.ventas)} · {r.participacion_pct}%</span>
+                  </div>
+                ))}
+              </div>
+            </>
+          ) : <div className="h-72 flex items-center justify-center text-text-muted text-xs px-4 text-center">Sin datos de región (clientes sin región en CWTAUXI)</div>}
+        </div>
+
+        <div className="bg-bg-card border border-bg-border rounded-xl overflow-hidden">
+          <div className="px-4 py-3 border-b border-bg-border flex items-center gap-2">
+            <ShoppingCart className="w-4 h-4 text-accent-cyan" />
+            <h3 className="text-text-primary text-sm font-semibold">Ticket Promedio / Producto{cliente ? ` · ${cliente.nombre}` : ''}</h3>
+          </div>
+          <div className="overflow-y-auto" style={{ maxHeight: 340 }}>
+            <table className="w-full text-xs">
+              <thead className="bg-bg-elevated sticky top-0">
+                <tr>
+                  <th className="text-left  text-text-muted font-medium px-3 py-2">Producto</th>
+                  <th className="text-right text-text-muted font-medium px-3 py-2">Ticket</th>
+                  <th className="text-right text-text-muted font-medium px-3 py-2">Var %</th>
+                </tr>
+              </thead>
+              <tbody>
+                {tkp.map((p: any, i: number) => (
+                  <tr key={i} className="border-b border-bg-border/30 hover:bg-bg-elevated/50">
+                    <td className="px-3 py-2 text-text-primary truncate max-w-36">{p.producto}</td>
+                    <td className="px-3 py-2 text-right text-text-primary font-mono">{fmtM(p.ticket)}</td>
+                    <td className={`px-3 py-2 text-right font-semibold ${p.var_pct == null ? 'text-text-disabled' : p.var_pct >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                      {p.var_pct == null ? '—' : `${p.var_pct >= 0 ? '↑' : '↓'}${Math.abs(p.var_pct)}%`}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div className="flex items-center gap-1.5 text-[10px] text-text-disabled">
+        <Database className="w-3 h-3" />
+        <span>Las 4 tarjetas superiores son globales. Los demás paneles se filtran al cliente seleccionado · Fuente: NW_DETNV · IW_GMOVI · CWTAUXI · CWMOVIM</span>
+      </div>
+    </div>
+  )
+}
